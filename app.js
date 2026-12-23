@@ -24,23 +24,102 @@
       .replace(/"/g, "&quot;");
   }
 
-  async function handleFiles(fileList) {
-    const files = [...fileList].filter((f) => f && f.name && !/^\.gitkeep|thumbs\.db|desktop\.ini$/i.test(f.name));
-    if (!files.length) return;
+  function readAllDirEntries(dirReader) {
+    return new Promise((resolve, reject) => {
+      const all = [];
+      const readBatch = () => {
+        dirReader.readEntries((entries) => {
+          if (!entries.length) {
+            resolve(all);
+          } else {
+            all.push(...entries);
+            readBatch();
+          }
+        }, reject);
+      };
+      readBatch();
+    });
+  }
 
-    files.sort((a, b) => a.name.localeCompare(b.name));
+  function fileFromEntry(entry) {
+    return new Promise((resolve, reject) => entry.file(resolve, reject));
+  }
+
+  async function walkEntry(entry, prefix) {
+    if (!entry) return [];
+    if (entry.isFile) {
+      const file = await fileFromEntry(entry);
+      const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      return [{ file, relPath }];
+    }
+    if (entry.isDirectory) {
+      const dirReader = entry.createReader();
+      const children = await readAllDirEntries(dirReader);
+      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const results = [];
+      for (const child of children) {
+        const sub = await walkEntry(child, nextPrefix);
+        results.push(...sub);
+      }
+      return results;
+    }
+    return [];
+  }
+
+  async function collectDroppedItems(dataTransfer) {
+    const items = dataTransfer && dataTransfer.items ? [...dataTransfer.items] : [];
+    const hasEntries = items.some((it) => typeof it.webkitGetAsEntry === "function");
+    if (!hasEntries) {
+      return [...(dataTransfer.files || [])].map((file) => ({
+        file,
+        relPath: file.webkitRelativePath || file.name,
+      }));
+    }
+    const collected = [];
+    for (const it of items) {
+      if (it.kind !== "file") continue;
+      const entry = it.webkitGetAsEntry();
+      if (entry) {
+        const found = await walkEntry(entry, "");
+        collected.push(...found);
+      }
+    }
+    return collected;
+  }
+
+  function normalizeFileList(fileList) {
+    return [...fileList].map((file) => ({
+      file,
+      relPath: (file.webkitRelativePath || file.name).replace(/\\/g, "/"),
+    }));
+  }
+
+  async function handleFileEntries(entries) {
+    const filtered = entries.filter((e) => {
+      if (!e || !e.file || !e.file.name) return false;
+      const base = e.file.name;
+      return !/^(?:\.gitkeep|\.ds_store|thumbs\.db|desktop\.ini)$/i.test(base);
+    });
+    if (!filtered.length) {
+      $("progressLine").textContent = "No files found inside the selected folder.";
+      return;
+    }
+
+    // Natural numeric sort so 1.Apr25, 2.May25, ..., 10.Jan26, 12.Mar26 stay in order
+    filtered.sort((a, b) => a.relPath.localeCompare(b.relPath, undefined, { numeric: true, sensitivity: "base" }));
+
     const progress = $("progressLine");
     $("downloadBtn").disabled = true;
 
     let nextIdx = state.challans.length + 1;
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
+    for (let i = 0; i < filtered.length; i++) {
+      const { file, relPath } = filtered[i];
       const ext = (file.name.split(".").pop() || "").toLowerCase();
-      progress.textContent = `Processing ${i + 1} of ${files.length}: ${file.name}...`;
+      progress.textContent = `Processing ${i + 1} of ${filtered.length}: ${relPath}...`;
 
       if (["png", "jpg", "jpeg", "tif", "tiff", "bmp"].includes(ext)) {
         state.fileRecords.push({
-          file_name: file.name,
+          file_name: relPath,
           status: "OCR Required",
           message: "Image files require local OCR. Use the offline Python desktop tool (Tesseract OCR) or download the digital PDF from e-Pay Tax.",
         });
@@ -48,7 +127,7 @@
       }
       if (ext !== "pdf") {
         state.fileRecords.push({
-          file_name: file.name,
+          file_name: relPath,
           status: "Unsupported",
           message: `Unsupported file type '.${ext || "(none)"}'. Drop digital ITNS 281N PDFs.`,
         });
@@ -58,26 +137,26 @@
       try {
         const buf = await file.arrayBuffer();
         const key = `CH-${String(nextIdx).padStart(4, "0")}`;
-        const out = await P.parsePdfArrayBuffer(buf, file.name, key);
+        const out = await P.parsePdfArrayBuffer(buf, relPath, key);
         if (out.status === "Parsed") {
           nextIdx++;
           state.challans.push(out.challan);
           state.fileRecords.push({
-            file_name: file.name,
+            file_name: relPath,
             status: "Parsed",
             challan_key: key,
             message: `Parsed ${out.challan.sections.length} section row(s).`,
           });
         } else {
           state.fileRecords.push({
-            file_name: file.name,
+            file_name: relPath,
             status: out.status,
             message: out.message,
           });
         }
       } catch (err) {
         state.fileRecords.push({
-          file_name: file.name,
+          file_name: relPath,
           status: "Failed",
           message: `Could not read PDF: ${err && err.message ? err.message : String(err)}`,
         });
@@ -85,7 +164,7 @@
     }
 
     recomputeAndRender();
-    progress.textContent = `Done! Processed ${files.length} file(s) locally in your browser (nothing uploaded).`;
+    progress.textContent = `Done! Processed ${filtered.length} file(s) across all subfolders locally in your browser (nothing uploaded).`;
   }
 
   function recomputeAndRender() {
@@ -326,8 +405,14 @@
     $("pickFolderBtn").addEventListener("click", (e) => { e.stopPropagation(); folderInput.click(); });
     dz.addEventListener("click", () => fileInput.click());
 
-    fileInput.addEventListener("change", (e) => { handleFiles(e.target.files); fileInput.value = ""; });
-    folderInput.addEventListener("change", (e) => { handleFiles(e.target.files); folderInput.value = ""; });
+    fileInput.addEventListener("change", (e) => {
+      handleFileEntries(normalizeFileList(e.target.files));
+      fileInput.value = "";
+    });
+    folderInput.addEventListener("change", (e) => {
+      handleFileEntries(normalizeFileList(e.target.files));
+      folderInput.value = "";
+    });
 
     ["dragenter", "dragover"].forEach((ev) => {
       dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("dragover"); });
@@ -335,8 +420,15 @@
     ["dragleave", "drop"].forEach((ev) => {
       dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("dragover"); });
     });
-    dz.addEventListener("drop", (e) => {
-      if (e.dataTransfer && e.dataTransfer.files) handleFiles(e.dataTransfer.files);
+    dz.addEventListener("drop", async (e) => {
+      if (!e.dataTransfer) return;
+      $("progressLine").textContent = "Scanning folders and subfolders...";
+      try {
+        const entries = await collectDroppedItems(e.dataTransfer);
+        await handleFileEntries(entries);
+      } catch (err) {
+        $("progressLine").textContent = `Could not scan dropped folder: ${err && err.message ? err.message : String(err)}`;
+      }
     });
 
     $("clearBtn").addEventListener("click", () => {
