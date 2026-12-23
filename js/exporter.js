@@ -286,8 +286,8 @@
     const sortedGroups = [...grouped.values()].sort((a, b) => {
       const ma = P.monthSortKey(a.dm), mb = P.monthSortKey(b.dm);
       if (ma !== mb) return ma - mb;
-      const na = S.lookupSectionNatureAndRate(a.secRef, a.description);
-      const nb = S.lookupSectionNatureAndRate(b.secRef, b.description);
+      const na = S.lookupSectionNatureAndRate(a.secRef, a.description, a.code);
+      const nb = S.lookupSectionNatureAndRate(b.secRef, b.description, b.code);
       const ka = S.sectionDisplaySortKey(na.nature, a.secRef);
       const kb = S.sectionDisplaySortKey(nb.nature, b.secRef);
       return ka[0] !== kb[0] ? ka[0] - kb[0] : ka[1].localeCompare(kb[1]);
@@ -308,7 +308,7 @@
         const mDate = monthToExcelDate(g.dm);
         const mParts = P.parseMonthStringToParts(g.dm);
         const duePy = computeDueDateUTC(mParts);
-        const info = S.lookupSectionNatureAndRate(g.secRef, g.description);
+        const info = S.lookupSectionNatureAndRate(g.secRef, g.description, g.code);
 
         wsComp.getCell(spanStart, 1).value = idx + 1;
         const cM = wsComp.getCell(spanStart, 2);

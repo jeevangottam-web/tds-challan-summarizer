@@ -126,13 +126,55 @@
     return p.year * 100 + p.month;
   }
 
+  const CODE_MAP_281 = {
+    "92A": ["192A", "TDS on Salary (Govt. Employees)"],
+    "92B": ["192B", "TDS on Salary (Other than Govt. Employees)"],
+    "92C": ["192", "TDS on Salary"],
+    "93": ["193", "Interest on Securities"],
+    "94": ["194", "Dividend"],
+    "94A": ["194A", "Interest other than Interest on Securities"],
+    "94B": ["194B", "Winnings from Lottery / Crossword Puzzle"],
+    "94BB": ["194BB", "Winnings from Horse Race"],
+    "94C": ["194C", "Payment to Contractors / Sub-Contractors"],
+    "94D": ["194D", "Insurance Commission"],
+    "94DA": ["194DA", "Payment in respect of Life Insurance Policy"],
+    "94E": ["194E", "Payment to Non-Resident Sportsmen / Associations"],
+    "94EE": ["194EE", "Payments in respect of NSS Deposits"],
+    "94G": ["194G", "Commission on Sale of Lottery Tickets"],
+    "94H": ["194H", "Commission or Brokerage"],
+    "94I": ["194I", "Rent"],
+    "94IA": ["194-IA", "Payment on Transfer of Certain Immovable Property"],
+    "94IB": ["194-IB", "Rent by Certain Individuals / HUF"],
+    "94IC": ["194-IC", "Payment under Specified Agreement"],
+    "94J": ["194J", "Fees for Professional or Technical Services"],
+    "94K": ["194K", "Income in respect of Units"],
+    "94LA": ["194LA", "Compensation on Acquisition of Immovable Property"],
+    "94M": ["194M", "Payment by Certain Individuals / HUF"],
+    "94N": ["194N", "Cash Withdrawal"],
+    "94O": ["194O", "Payment by E-Commerce Operator"],
+    "94P": ["194P", "Deduction for Specified Senior Citizen"],
+    "94Q": ["194Q", "Purchase of Goods"],
+    "94R": ["194R", "Benefit or Perquisite in Business or Profession"],
+    "94S": ["194S", "Payment on Transfer of Virtual Digital Asset"],
+    "95": ["195", "Other Sums Payable to Non-Resident"],
+    "96B": ["196B", "Income from Units"],
+    "96C": ["196C", "Income from Foreign Currency Bonds / Shares"],
+    "96D": ["196D", "Income of Foreign Institutional Investors"],
+  };
+
+  function map281Code(rawCode) {
+    const code = String(rawCode || "").trim().toUpperCase().replace(/\s+/g, "");
+    if (CODE_MAP_281[code]) return CODE_MAP_281[code];
+    return [code, code ? `Nature of Payment ${code}` : ""];
+  }
+
   function identifyForm(fullText) {
     if (!fullText) return { form: "Unknown", supported: false };
     if (/\bITNS\s*(?:No\.?|Number)?\s*[:\-]?\s*281\s*N\b/i.test(fullText)) {
       return { form: "ITNS 281N", supported: true };
     }
     if (/\b(?:Challan\s+No\.?\s*\/?\s*)?ITNS\s*(?:No\.?|Number)?\s*[:\-]?\s*281(?![A-Za-z0-9])/i.test(fullText)) {
-      return { form: "ITNS 281", supported: false };
+      return { form: "ITNS 281", supported: true };
     }
     return { form: "Unknown", supported: false };
   }
@@ -726,26 +768,62 @@
     }
 
     const formInfo = identifyForm(fullText);
-    if (formInfo.form === "ITNS 281") {
-      return {
-        status: "Ignored (ITNS 281)",
-        message: "Legacy ITNS 281 receipt detected and ignored (only ITNS 281N is parsed currently).",
-      };
-    }
     if (!formInfo.supported) {
       return {
         status: "Failed",
-        message: `Could not identify this receipt as ITNS 281N (detected form: ${formInfo.form}). Not silently skipped.`,
+        message: `Could not identify this receipt as ITNS 281N or ITNS 281 (detected form: ${formInfo.form}). Not silently skipped.`,
       };
     }
 
     const header = parseHeader(fullText);
-    const sections = extractSectionsFromPages(pagesLines);
     const taxBreakup = parseTaxBreakup(fullText);
+    let sections = [];
+    let itnsNo = header.itns_no;
+    let taxYear = header.tax_year;
+
+    if (formInfo.form === "ITNS 281") {
+      itnsNo = "ITNS 281";
+      // Use Financial Year (same meaning as Tax Year in ITNS 281N)
+      const fyM = fullText.match(/\bFinancial\s+Year\s*[:\-]?\s*(\d{4}\s*[-–\/]\s*\d{2,4}|\d{4})\b/i);
+      const ayM = fullText.match(/\bAssessment\s+Year\s*[:\-]?\s*(\d{4}\s*[-–\/]\s*\d{2,4}|\d{4})\b/i);
+      if (fyM) taxYear = normWS(fyM[1]).replace(/\s*[-–\/]\s*/g, "-");
+      else if (ayM) taxYear = `AY ${normWS(ayM[1]).replace(/\s*[-–\/]\s*/g, "-")}`;
+
+      const natM = fullText.match(/\bNature\s+of\s+Payment\s*[:\-]?\s*([A-Z0-9\-]{2,8})\b/i);
+      const natCode = natM ? natM[1].trim().toUpperCase() : "";
+      const tbTax = taxBreakup.tax || 0;
+      const tbSur = taxBreakup.surcharge || 0;
+      const tbCess = taxBreakup.edu_cess || 0;
+      const hasTax = (tbTax + tbSur + tbCess) > 0;
+      const isNonTaxOnly = !hasTax && (
+        (taxBreakup.interest || 0) > 0 || (taxBreakup.penalty || 0) > 0 ||
+        (taxBreakup.fee_u_s_234e || 0) > 0 || (taxBreakup.others || 0) > 0
+      );
+
+      if (natCode && !isNonTaxOnly) {
+        const [secRef, desc] = map281Code(natCode);
+        const hasAnyTaxField = taxBreakup.tax !== null || taxBreakup.surcharge !== null || taxBreakup.edu_cess !== null;
+        sections = [{
+          s_no: 1,
+          description: desc,
+          section_ref: secRef,
+          section_code: natCode,
+          tax: taxBreakup.tax,
+          surcharge: taxBreakup.surcharge,
+          edu_cess: taxBreakup.edu_cess,
+          total: hasAnyTaxField ? tbTax + tbSur + tbCess : null,
+        }];
+      }
+    } else {
+      sections = extractSectionsFromPages(pagesLines);
+    }
+
     const months = deriveMonths(header.date_of_deposit);
 
     const challan = {
       ...header,
+      itns_no: itnsNo,
+      tax_year: taxYear,
       tax_breakup: taxBreakup,
       sections,
       payment_month: months.paymentMonth,
