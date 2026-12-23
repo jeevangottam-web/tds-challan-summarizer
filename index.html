@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TDS Challan Summarizer (ITNS 281N) — Offline</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>TDS Challan Summarizer (ITNS 281N)</h1>
+      <p>Income-tax Act, 2025 &bull; Digital PDFs to Formula-Linked 6-Sheet Excel</p>
+    </div>
+    <div class="privacy-badge">100% Local in Browser &bull; Zero Uploads &bull; Offline Ready</div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <div id="dropzone" class="dropzone">
+        <h2>Drop ITNS 281N Challan PDFs Here</h2>
+        <p>Files are read privately inside your browser — nothing ever leaves this computer.</p>
+        <div class="btn-row">
+          <button id="pickFilesBtn" class="btn btn-primary" type="button">Select PDF Files</button>
+          <button id="pickFolderBtn" class="btn" type="button">Select Folder</button>
+          <button id="clearBtn" class="btn" type="button" disabled>Clear</button>
+          <button id="downloadBtn" class="btn btn-accent" type="button" disabled>Download Excel (.xlsx)</button>
+        </div>
+        <input id="fileInput" type="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp" multiple class="hidden" />
+        <input id="folderInput" type="file" webkitdirectory directory multiple class="hidden" />
+      </div>
+      <div id="progressLine" class="progress-line"></div>
+    </section>
+
+    <section id="kpiGrid" class="kpi-grid hidden">
+      <div class="kpi">
+        <div class="label">Challans Parsed</div>
+        <div id="kpiChallans" class="value">0</div>
+        <div id="kpiChallansSub" class="sub">0 files seen</div>
+      </div>
+      <div class="kpi">
+        <div class="label">TDS Sections Total</div>
+        <div id="kpiTds" class="value">₹ 0</div>
+        <div class="sub">Tax + Surcharge + Cess</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Interest / Penalty / Fee</div>
+        <div id="kpiCharges" class="value">₹ 0</div>
+        <div class="sub">Counted once per challan</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Header Amount Total</div>
+        <div id="kpiTotal" class="value">₹ 0</div>
+        <div class="sub">Total challan payments</div>
+      </div>
+      <div id="kpiDiffCard" class="kpi ok">
+        <div class="label">Reconciliation Diff</div>
+        <div id="kpiDiff" class="value">₹ 0</div>
+        <div class="sub">(TDS + Charges) − Header</div>
+      </div>
+      <div id="kpiReviewCard" class="kpi ok">
+        <div class="label">Needs Review</div>
+        <div id="kpiReview" class="value">0 Err / 0 Warn</div>
+        <div class="sub">Click tab to inspect</div>
+      </div>
+    </section>
+
+    <section id="resultsSection" class="card hidden">
+      <div class="toolbar">
+        <div class="tabs">
+          <button class="tab active" data-tab="compliance" type="button">TDS Compliance Summary</button>
+          <button class="tab" data-tab="challans" type="button">Challans &amp; Month Override</button>
+          <button class="tab" data-tab="review" type="button">Needs Review (<span id="tabReviewCount">0</span>)</button>
+          <button class="tab" data-tab="files" type="button">Files Log</button>
+        </div>
+      </div>
+      <div id="tabContent"></div>
+    </section>
+  </main>
+
+  <!-- Local offline bundles (zero CDN calls, works on file:// and https://) -->
+  <script src="vendor/pdf.worker.min.js"></script>
+  <script src="vendor/pdf.min.js"></script>
+  <script src="vendor/exceljs.min.js"></script>
+  <script src="js/tds_sections.js"></script>
+  <script src="js/parser.js"></script>
+  <script src="js/exporter.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
